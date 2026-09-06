@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KarehBio | Modelo 3D</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #07110f; color: #e8f0ed; font: 14px system-ui, sans-serif; }
+    #viewer { width: 100vw; height: 100vh; }
+    #legend, #tooltip { position: fixed; z-index: 2; background: rgba(7, 17, 15, .9); border: 1px solid #3a5950; border-radius: 6px; padding: 10px; }
+    #legend { left: 16px; top: 16px; line-height: 1.6; }
+    #tooltip { display: none; pointer-events: none; min-width: 190px; }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+    .real { background: #ef5350; } .ideal { background: #66bb6a; }
+  </style>
+</head>
+<body>
+  <div id="viewer"></div>
+  <div id="legend"><b>KarehBio | Real vs. Ideal</b><br><span class="swatch real"></span>Paciente real<br><span class="swatch ideal"></span>Referencia ideal<br>Mapa: 0 cm verde, 5+ cm rojo</div>
+  <div id="tooltip"></div>
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+    import { OrbitControls } from "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js";
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x07110f);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
+    camera.position.set(0, 0.8, 3.2);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.querySelector("#viewer").appendChild(renderer.domElement);
+    scene.add(new THREE.HemisphereLight(0xc9fff0, 0x15221f, 1.6));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(2, 3, 4); key.castShadow = true; scene.add(key);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const realGroup = new THREE.Group();
+    const idealGroup = new THREE.Group();
+    scene.add(realGroup, idealGroup);
+    scene.add(new THREE.AxesHelper(0.7));
+    const grid = new THREE.GridHelper(3, 12, 0x3a5950, 0x1b302b);
+    grid.position.y = -1.5;
+    scene.add(grid);
+    const plumb = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, -1.5, 0), new THREE.Vector3(0, 1.5, 0)
+      ]),
+      new THREE.LineDashedMaterial({ color: 0xb0bec5, dashSize: .05, gapSize: .03 })
+    );
+    plumb.computeLineDistances(); scene.add(plumb);
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const tooltip = document.querySelector("#tooltip");
+    const bones = [
+      ["left_shoulder", "left_elbow"], ["left_elbow", "left_wrist"],
+      ["right_shoulder", "right_elbow"], ["right_elbow", "right_wrist"],
+      ["left_shoulder", "right_shoulder"], ["left_hip", "right_hip"],
+      ["left_shoulder", "left_hip"], ["right_shoulder", "right_hip"],
+      ["left_hip", "left_knee"], ["left_knee", "left_ankle"],
+      ["right_hip", "right_knee"], ["right_knee", "right_ankle"]
+    ];
+    let model = null;
+
+    function vector(point) { return new THREE.Vector3(point[0], -point[1], point[2]); }
+    function heatColor(cm) {
+      const normalized = Math.min(Math.max(Number(cm || 0) / 5, 0), 1);
+      return new THREE.Color().setHSL((1 - normalized) * 0.33, 0.9, 0.52);
+    }
+    function clear(group) { while (group.children.length) group.remove(group.children[0]); }
+    function addSkeleton(group, pose, color, transparent, discrepancies) {
+      const nodes = {};
+      const material = new THREE.MeshStandardMaterial({ color, transparent, opacity: transparent ? .4 : 1 });
+      for (const [name, point] of Object.entries(pose || {})) {
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(.035, 16, 10), material.clone());
+        mesh.position.copy(vector(point));
+        mesh.castShadow = true;
+        mesh.userData = {
+          name, point, delta: discrepancies?.[name] || 0,
+          delta_xyz_cm: model?.discrepancies_xyz_cm?.[name] || [0, 0, 0]
+        };
+        if (!transparent) mesh.material.color.copy(heatColor(mesh.userData.delta));
+        group.add(mesh); nodes[name] = mesh.position;
+      }
+      for (const [start, end] of bones) {
+        if (!nodes[start] || !nodes[end]) continue;
+        const direction = new THREE.Vector3().subVectors(nodes[end], nodes[start]);
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([nodes[start], nodes[end]]), new THREE.LineBasicMaterial({ color, transparent, opacity: transparent ? .4 : 1 }));
+        group.add(line);
+      }
+    }
+    function setModel(next) {
+      model = next; clear(realGroup); clear(idealGroup);
+      addSkeleton(realGroup, model?.real_pose, 0xef5350, false, model?.discrepancies_cm);
+      addSkeleton(idealGroup, model?.ideal_pose, 0x66bb6a, true, {});
+    }
+    window.addEventListener("message", (event) => { if (event.data?.model_3d) setModel(event.data.model_3d); });
+    window.setKarehBioModel = setModel;
+    const demo = { real_pose: { left_shoulder: [-.3, .8, 0], right_shoulder: [.3, .8, 0], left_hip: [-.2, 0, 0], right_hip: [.2, 0, 0], left_knee: [-.25, -.7, .05], right_knee: [.25, -.7, 0], left_ankle: [-.25, -1.4, 0], right_ankle: [.25, -1.4, 0] }, ideal_pose: { left_shoulder: [-.3, .8, 0], right_shoulder: [.3, .8, 0], left_hip: [-.2, 0, 0], right_hip: [.2, 0, 0], left_knee: [-.2, -.7, 0], right_knee: [.2, -.7, 0], left_ankle: [-.25, -1.4, 0], right_ankle: [.25, -1.4, 0] }, discrepancies_cm: { right_knee: 3.2 } };
+    setModel(demo);
+    renderer.domElement.addEventListener("pointermove", (event) => { pointer.x = event.clientX / innerWidth * 2 - 1; pointer.y = -(event.clientY / innerHeight) * 2 + 1; raycaster.setFromCamera(pointer, camera); const hit = raycaster.intersectObjects(realGroup.children).find(item => item.object.userData.name); if (!hit) { tooltip.style.display = "none"; return; } const data = hit.object.userData; const xyz = data.delta_xyz_cm || [0, 0, 0]; tooltip.style.display = "block"; tooltip.style.left = `${event.clientX + 12}px`; tooltip.style.top = `${event.clientY + 12}px`; tooltip.innerHTML = `<b>${data.name}</b><br>Desviación total: ${Number(data.delta).toFixed(2)} cm<br>Real XYZ: ${data.point.map(value => Number(value).toFixed(3)).join(", ")} m<br>Delta X/Y/Z: ${xyz.map(value => Number(value).toFixed(2)).join(", ")} cm`; });
+    addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+    function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); } animate();
+  </script>
+</body>
+</html>
