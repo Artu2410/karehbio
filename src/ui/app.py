@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hmac
 import os
+import secrets
 from pathlib import Path
 from datetime import date, datetime
 
@@ -14,7 +16,7 @@ from src.core.metrics_3d import calculate_improvement
 from src.core.asymmetry_detector import evaluar_asimetria_segmento
 from src.core.test_catalog import TestCatalogManager
 from src.core.visualizer_3d import Biomechanics3DVisualizer
-from src.database.db_manager import DatabaseManager
+from src.database.db_manager import DatabaseManager, validar_dni
 from src.ui.camera_stream import CameraStream
 
 TEST_CATALOG = TestCatalogManager()
@@ -299,7 +301,7 @@ def main(page: ft.Page, camera_url: str | None = None):
                 )
                 measurements["model_3d"] = model_3d.to_dict()
                 data_root = Path(os.getenv("KAREHBIO_DATA_DIR", "data"))
-                evaluation_dir = data_root / "patients" / str(dni.value).strip() / "evaluations"
+                evaluation_dir = data_root / "patients" / validar_dni(dni.value) / "evaluations"
                 evaluation_dir.mkdir(parents=True, exist_ok=True)
                 image_path = evaluation_dir / f"{datetime.now():%Y%m%d_%H%M%S}.jpg"
                 image_path.write_bytes(base64.b64decode(image_base64))
@@ -378,10 +380,50 @@ def main(page: ft.Page, camera_url: str | None = None):
     ], scroll=ft.ScrollMode.AUTO, expand=True))
 
 
+def ask_access_code(page: ft.Page, access_code: str, on_success):
+    """Pide el código antes de mostrar datos o encender la cámara."""
+    page.title = "KarehBio | Acceso"
+    field = ft.TextField(
+        label="Código de acceso", password=True, autofocus=True, width=280
+    )
+    message = ft.Text("El código aparece en la ventana donde se inició KarehBio.")
+    button = ft.ElevatedButton("Entrar")
+
+    async def submit(_):
+        if button.disabled:
+            return
+        button.disabled = True
+        page.update()
+        typed = (field.value or "").strip().encode("utf-8")
+        if hmac.compare_digest(typed, access_code.encode("utf-8")):
+            page.controls.clear()
+            on_success(page)
+            page.update()
+            return
+        await asyncio.sleep(2)  # frena los intentos repetidos
+        field.value = ""
+        message.value, message.color = "Código incorrecto", ft.Colors.RED_700
+        button.disabled = False
+        page.update()
+
+    field.on_submit = submit
+    button.on_click = submit
+    page.add(ft.Column([ft.Text("KAREHBIO", size=28), message, field, button]))
+
+
 def run_app(web: bool = False, camera_url: str | None = None):
     if web:
+        # Cualquiera en la red puede abrir la página: sin el código no ve pacientes ni la cámara.
+        access_code = os.getenv("KAREHBIO_ACCESS_CODE", "").strip()
+        if access_code and len(access_code) < 8:
+            raise SystemExit("KAREHBIO_ACCESS_CODE debe tener al menos 8 caracteres")
+        if not access_code:
+            access_code = secrets.token_hex(5)
+            print(f"\nCódigo de acceso de esta sesión: {access_code}\n", flush=True)
         ft.run(
-            lambda page: main(page, camera_url),
+            lambda page: ask_access_code(
+                page, access_code, lambda ready: main(ready, camera_url)
+            ),
             host="0.0.0.0",
             port=8550,
             view=ft.AppView.WEB_BROWSER,

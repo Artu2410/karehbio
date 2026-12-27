@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+
+def validar_dni(dni: Any) -> str:
+    """El DNI también da nombre a una carpeta: solo letras, números, puntos y guiones."""
+    limpio = str(dni or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9](?:[.-]?[A-Za-z0-9]){0,19}", limpio):
+        raise ValueError("El DNI solo puede tener letras, números, puntos y guiones")
+    return limpio
 
 
 class DatabaseManager:
@@ -77,6 +86,7 @@ class DatabaseManager:
         required = ("dni", "nombre", "apellido")
         if any(not str(paciente.get(field, "")).strip() for field in required):
             raise ValueError("DNI, nombre y apellido son obligatorios")
+        dni = validar_dni(paciente["dni"])
         with self.get_connection() as connection:
             connection.execute(
                 """
@@ -92,7 +102,7 @@ class DatabaseManager:
                     sexo = excluded.sexo
                 """,
                 (
-                    str(paciente["dni"]).strip(),
+                    dni,
                     str(paciente["nombre"]).strip(),
                     str(paciente["apellido"]).strip(),
                     paciente.get("obra_social", ""),

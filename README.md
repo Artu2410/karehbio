@@ -49,7 +49,11 @@ python main.py --web
 ```
 
 Abre en el celular `http://IP_DEL_PC:8550`, usando la dirección IPv4 local
-que muestra `ipconfig` (por ejemplo `http://192.168.1.25:8550`). El modo web
+que muestra `ipconfig` (por ejemplo `http://192.168.1.25:8550`). La página pide
+el **código de acceso** que aparece en la ventana donde ejecutaste el comando;
+cambia en cada inicio. Para fijar uno propio (8 caracteres o más), define la
+variable de entorno `KAREHBIO_ACCESS_CODE`. Úsalo solo en una red de confianza:
+la conexión no va cifrada. El modo web
 usa la cámara del PC donde corre KarehBio; acceder a la cámara del teléfono
 requiere una integración móvil específica.
 
